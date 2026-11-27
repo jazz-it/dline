@@ -223,7 +223,8 @@ import_gca() {
         leading=$(echo "$line" | awk '{print substr($0, 1, 11)}')
         trailing=$(echo "$line" | awk '{print substr($0, 13)}')
 
-        if ! grep "^${leading}[[:alnum:]]${trailing}$" "$INPUT_FILE" > /dev/null; then
+        escaped_trailing=$(escape_regex "$trailing")
+        if ! grep "^${leading}[[:alnum:]]${escaped_trailing}$" "$INPUT_FILE" >/dev/null; then
             echo "$line" >> "$temp_output"
         fi
     done < "$tempfile"

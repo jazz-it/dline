@@ -10,6 +10,7 @@ fi
 # NOTE: The value is validated then stored in `./.deadline`
 set_dcal() {
     local selection
+    local escaped_desc
     current_date="${TODAY}"
     next_date=$(date -d "+1 day" "+%Y-%m-%d")
     current_datetime=$(date +%s)
@@ -143,8 +144,10 @@ set_dcal() {
 
     for ((date_sec=$start_date_sec; date_sec<=$end_date_sec; date_sec+=86400)); do
         date=$(date -d "@$date_sec" +%Y-%m-%d)
-        while grep -q "$date $code ${DESC}" "$INPUT_FILE" || grep -q "$date . ${DESC}" "$INPUT_FILE"; do
-            if grep -q "$date $code ${DESC}" "$INPUT_FILE"; then
+        escaped_desc=$(escape_regex "${DESC}")
+        while grep -q "^${date} ${code} ${escaped_desc}$" "$INPUT_FILE" \
+            || grep -q "^${date} . ${escaped_desc}$" "$INPUT_FILE"; do
+            if grep -q "^${date} ${code} ${escaped_desc}$" "$INPUT_FILE"; then
                 category_name=${defaults["categories[$code][name]"]}
                 echo
                 echo -e "$category_name: [${yellow}$date${reset}] ${yellow}${DESC}${reset}"

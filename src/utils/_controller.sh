@@ -1,14 +1,6 @@
 #!/usr/bin/env bash
 # src/utils/_controller.sh
 
-# Replace spaces outside ANSI codes
-replace_spaces() {
-    local original_string="$1"
-    local injection_string="$2"
-    echo "$original_string" | awk -v inject="$injection_string" 'BEGIN{RS="\\\\033\\\\\\\\[0m "; ORS="\\\\033\\\\\\\\[0m"inject}{print $0}' | head -c -${#injection_string}
-}
-
-
 trunc_desc() {
     if (( ${#1} > MAX_LINE_LENGTH-length )); then
         desc_truncated="${1:0:(( MAX_LINE_LENGTH - length ))}…"
@@ -243,6 +235,9 @@ strip_escape_codes() {
     echo -e "$1" | sed 's/\x1b\[[0-9;]*m//g'
 }
 
+escape_regex() {
+    printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'
+}
 
 # Calculate the length of the longest string in an array
 max_length() {
