@@ -1,4 +1,25 @@
 #!/usr/bin/env bash
+# dline
+
+if [[ -z ${BASH_VERSION:-} && -z ${ZSH_VERSION:-} ]]; then
+    echo "dline must be executed with bash or zsh." >&2
+    echo "Please run it as 'bash dline ...' or 'zsh dline ...'." >&2
+    exit 1
+fi
+
+if [[ -n ${BASH_VERSION:-} && ${BASH_VERSINFO[0]:-0} -lt 4 ]]; then
+    if [[ -z ${DLINE_ZSH_EMULATED:-} && -x $(command -v zsh 2>/dev/null) ]]; then
+        exec env DLINE_ZSH_EMULATED=1 zsh "$0" "$@"
+    fi
+    cat >&2 <<'EOF'
+dline needs modern shell features. Install Bash 4+ or run it with zsh:
+
+  zsh dline ...
+
+EOF
+    exit 1
+fi
+
 declare -A MSG
 declare -A defaults
 declare -A report_workday
@@ -31,7 +52,7 @@ MSG['happy_new_year']="We made it! ☃️"
 MSG['soon']="Hurry up! 😊"
 MSG['overdue']="Time overdue (in days)"
 
-MSG['date_format']="YYYY/MM/DD"
+MSG['date_format']="YYYY-MM-DD"
 MSG['default_desc']="11:30 Lunch with Lucy"
 MSG['new_date']="New event date"
 MSG['new_date_zsh']="New event date [%B%F{yellow}${MSG['date_format']}%f]: "
@@ -121,6 +142,8 @@ SCRIPTPATH="$(
     pwd -P
 )"
 
+source "${SCRIPTPATH}/src/lib/shell_compat.sh"
+
 # Check if the file .dlinerc exists and source it if possible
 CONF="${SCRIPTPATH}/.dlinerc"
 if [ -f "$CONF" ]; then
@@ -147,12 +170,12 @@ fi
 
 LOCALE_FMT=$(locale -k LC_TIME | grep ^d_fmt | cut -d= -f2 | tr -d '"' | sed -e 's/y/Y/')
 
-current_date=$(date "+%Y/%m/%d %Y-%m-%d %H:%M")
-IFS=' ' read -r -a date_parts <<< "$current_date"
+# Compute today's date and current time in canonical formats
+IFS=' ' read -r -a date_parts <<< "$(date "+%Y-%m-%d %H:%M")"
 
 TODAY=${date_parts[0]}
-current_date_dd=${date_parts[1]}
-CURRENT_TIME=${date_parts[2]}
+current_date_dd=${date_parts[0]}
+CURRENT_TIME=${date_parts[1]}
 current_year=${TODAY:0:4}
 next_year=$((current_year + 1))
 next2_year=$((current_year + 2))
@@ -160,9 +183,9 @@ next2_year=$((current_year + 2))
 REMINDERS_SET=0  # Initialize a flag
 REMINDER_DESC="" # Insert the bell icon into description
 num_gca=0 # Number of imported Google Calendars
+num_caldav=0 # Number of bound CalDAV calendars
 num_reminders=0 # Number of reminders
 num_categories=0 # Number of categories
-# Get current year and next year
 
 # Pass for the dcal function that combines several modes of operation
 ENFORCE="69kyI1l4FmC"
@@ -171,8 +194,8 @@ mode=""
 
 # Global variable to store all expired events
 lines=""
-# Regular expression for date validation (format: YYYY/MM/DD)
-date_regex="^[0-9]{4}/[0-9]{2}/[0-9]{2}$"
+# Regular expression for date validation (format: YYYY-MM-DD)
+date_regex="^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
 source ${SCRIPTPATH}/${UTILS}/_model.sh
 source ${SCRIPTPATH}/${UTILS}/_controller.sh
@@ -211,6 +234,9 @@ if [[ ! -s $SETTINGS ]]; then
     jq 'del(.active_file)' ${SETTINGS} > temp.json && mv temp.json ${SETTINGS}
 fi
 
+# Migrate legacy YYYY/MM/DD data to YYYY-MM-DD before parsing
+bootstrap_data
+
 parse_json
 assign_globals
 
@@ -224,7 +250,6 @@ OPT=""
 version="0.1.8-beta1"
 
 # getopts string
-# This string needs to be updated with the single character options (e.g. -f)
 opts="-o a:b:c:d:e:f:i:l:k:m:o:p:r:s:t:u:v:h:w:x -l add:,base,cleanup,delete:,export,filter:,import:,legend,kill,month:,open,print-details,resolve,school:,test:,update:,version,help,workdays:,xdg-open"
 
 # Gets the command name without path
@@ -239,36 +264,32 @@ error() {
 
 # Help command output
 usage() {
-    IFS="/"
-    output1=$(date -d "+15 days" "+%Y/%m/%d")
-    # Use the read command to split the output into separate variables
-    read year month day <<< "$output1"
-    unset IFS
+    output1=$(date -d "+15 days" "+%Y-%m-%d")
     echo "\
 Usage:
  `cmd` -a; Add event (interactive mode)
- `cmd` -a ${year}/${month}/${day} 3 \"11:30 Lunch with Lucy\"; Add event directly
+ `cmd` -a ${output1} 3 \"11:30 Lunch with Lucy\"; Add event directly
  `cmd`; Show current month calendar
 ;
 Options:
- -a, --add [yyyy/mm/dd] [x] [desc]; Add event. No args invokes interactive mode
+ -a, --add [yyyy-mm-dd] [x] [desc]; Add event. No args invokes interactive mode
  -b, --base; Manage your data, as snapshots of your changes
  ; (file management)
  -c, --clean; Remove old entries
- -d, --delete [GCA|OHA|pattern]; Delete imported calendars, or local matching entries.
+ -d, --delete [GCA|OHA|CALDAV|pattern]; Delete imported calendars, or local matching entries.
  -e, --export; Export calendar to TSV format
  -f, --filter [x] [x] ...; Toggle visibility of one or more categories
  -h, --help; Show help
- -i, --import [TSV|GCA|OHA]; Import events from external sources
+ -i, --import [TSV|GCA|OHA|CALDAV]; Import events from external sources
  -k, --kill; Terminate pending reminders
  -l, --legend; Toggle legend display
- -m, --month [yyyy/mm]; Show monthly calendar
+ -m, --month [yyyy-mm]; Show monthly calendar
  -o, --open; Open data file in terminal editor
  -p, --print-details; Toggle calendar details
  -r, --resolve; Interactive dialogue to resolve deadlines
  -s, --school [0|1]; Set school holidays as work days (0) or holidays (1)
- -t, --test [yyyy/mm/dd]; Set \"today\" for testing
- -u, --update [GCA|OHA] | [pattern] [yyyy/mm/dd] [x] [desc]; Update from APIs or local matching entries
+ -t, --test [yyyy-mm-dd]; Set \"today\" for testing
+ -u, --update [GCA|OHA|CALDAV] | [pattern] [yyyy-mm-dd] [x] [desc]; Update from APIs or local matching entries
  -v, --version; Show version
  -w, --workdays [start_date] [end_date]; Calculate workdays from optional start_date
  ; (default: today) to end_date
@@ -313,8 +334,8 @@ for pass in 1 2; do
               d="set"
               shift
               PATTERN="$1"
-              case "${PATTERN^^}" in
-                  "GCA"|"OHA")
+              case "$(to_upper "$PATTERN")" in
+                  "GCA"|"OHA"|"CALDAV")
                       if [ -n "$2" ]; then
                           error "$@"
                       fi
@@ -353,38 +374,50 @@ for pass in 1 2; do
             -t | --test)
               t="set"
               shift
-              DATE_PART=${1}
+              DATE_PART="${1//\//-}"
               shift
               TIME_PART=${2}
               if [[ ! ${DATE_PART} =~ ${date_regex} ]] || [[ -n $TIME_PART && ! $TIME_PART =~ ^[0-9]{2}:[0-9]{2}$ ]]; then
-                  # if [[ -n $TIME_PART && ! $TIME_PART =~ ^[0-9]{2}:[0-9]{2}$ ]]; then echo "TRUE"; else echo "FALSE"; fi
                   error "${DATE_PART} ${TIME_PART}"
               fi
               ;;
             -a | --add)
               a="set"
               shift
-              DLINE="$1"
+              DLINE="${1//\//-}"
               shift
               CODE="$1"
               shift
               NEW_LINE="$@"
               now=$(date -d "today 00:00:00" "+%s")
-              if [[ -n "${DLINE}" ]] && [[ ! "${DLINE}" =~ ${date_regex} || $(date -d "${DLINE}" "+%s") -lt $now ]] || ! ( [[ -z "${DLINE}" && -z "${CODE}" && -z "${NEW_LINE}" ]] || [[ -n "${DLINE}" && -n "${CODE}" && -n "${NEW_LINE}" ]] ); then
-                if [[ $(date -d "${DLINE}" "+%s") -lt $now ]]; then
-                    error "Adding events in the past?"
-                elif [[ -n ${defaults["categories[$CODE][name]"]} ]]; then
-                    error "Invalid category: ${CODE}"
-                fi
-                error "${DLINE} ${CODE} ${NEW_LINE}"
+
+              if [[ -n "${DLINE}" ]]; then
+                  # Non-interactive mode: date + code + description all required
+                  if [[ -z "${CODE}" || -z "${NEW_LINE}" ]]; then
+                      error "missing arguments, expected: yyyy-mm-dd x desc"
+                  fi
+                  if [[ ! "${DLINE}" =~ ${date_regex} ]]; then
+                      error "invalid date: ${DLINE}"
+                  fi
+                  if [[ $(date -d "${DLINE}" "+%s" 2>/dev/null) -lt $now ]]; then
+                      error "adding events in the past is not allowed"
+                  fi
+                  if [[ -z ${defaults["categories[$CODE][name]"]} ]]; then
+                      error "invalid category: ${CODE}"
+                  fi
+              else
+                  # Interactive mode: code and description must be empty too
+                  if [[ -n "${CODE}" || -n "${NEW_LINE}" ]]; then
+                      error "incomplete arguments, either provide all or none"
+                  fi
               fi
-              ;;
+            ;;
             -i | --import)
               i="set"
               shift
               TYPE="$1"
-              case "${TYPE^^}" in
-                  "TSV"|"GCA"|"OHA")
+              case "$(to_upper "$TYPE")" in
+                  "TSV"|"GCA"|"OHA"|"CALDAV")
                       ;;
                   *)
                       error "$TYPE"
@@ -396,8 +429,8 @@ for pass in 1 2; do
             -m | --month)
               m="set"
               shift
-              MONTH="$1"
-              if [[ ! ${MONTH} =~ ^[0-9]{4}\/[0-9]{2}$ ]]; then
+              MONTH="${1//\//-}"
+              if [[ ! ${MONTH} =~ ^[0-9]{4}-[0-9]{2}$ ]]; then
                   error "$MONTH"
               fi
               ;;
@@ -405,8 +438,8 @@ for pass in 1 2; do
               u="set"
               shift
               PATTERN="$1"
-              case "${PATTERN^^}" in
-                  "GCA"|"OHA")
+              case "$(to_upper "$PATTERN")" in
+                  "GCA"|"OHA"|"CALDAV")
                       if [ -n "$2" ]; then
                           error "$@"
                       fi
@@ -432,8 +465,6 @@ for pass in 1 2; do
                     error "invalid argument: ${STUDENT_PARENT}, expected 0 or 1"
                 fi
               else
-                # When calling the function with no parameters, 
-                # it just displays the visibility of all categories
                 toggle_school
                 error "Do you take a break during School Holidays? Set 1 for yes, or 0 for no."
               fi
@@ -441,9 +472,9 @@ for pass in 1 2; do
             -w | --workdays)
               w="set"
               shift
-              END_DATE="${1}"
+              END_DATE="${1//\//-}"
               shift
-              START_DATE="${1}"
+              START_DATE="${1//\//-}"
               if [[ ! ${END_DATE} =~ ${date_regex} ]] || [[ -n $START_DATE && ! $START_DATE =~ ${date_regex} ]]; then
                 error "${END_DATE} ${START_DATE}"
               elif [[ -n ${END_DATE} && -n ${START_DATE} && $START_DATE =~ ${date_regex} && $END_DATE =~ ${date_regex} ]]; then
@@ -495,7 +526,7 @@ elif [[ "$b" == "set" ]]; then
     unset b
     exit 0
 elif [[ "$i" == "set" ]]; then
-    case "${TYPE^^}" in
+    case "$(to_upper "$TYPE")" in
         "TSV")
             import_from_tsv
             ;;
@@ -510,6 +541,9 @@ elif [[ "$i" == "set" ]]; then
             source ${SCRIPTPATH}/${API}/oha.sh
             oha "IMPORT"
             update_api_date_log
+            ;;
+        "CALDAV")
+            caldav_init "IMPORT"
             ;;
         *)
             error "$TYPE"
@@ -526,7 +560,7 @@ elif [[ "$k" == "set" ]]; then
     kill_all_pids
     unset k
     exit 0
-elif [[ "$m" == "set" ]] && [[ ${MONTH} =~ ^[0-9]{4}\/[0-9]{2}$ ]]; then
+elif [[ "$m" == "set" ]] && [[ ${MONTH} =~ ^[0-9]{4}-[0-9]{2}$ ]]; then
     dcal "${MONTH}"
     unset m
     exit 0
@@ -536,7 +570,7 @@ elif [[ "$c" == "set" ]]; then
     unset c
     exit 0
 elif [[ "$d" == "set" ]]; then
-    case "${PATTERN^^}" in
+    case "$(to_upper "$PATTERN")" in
         "GCA")
             [[ ${src_gca} -eq 0 ]] && source ${SCRIPTPATH}/${API}/gca.sh
             src_gca=1
@@ -547,6 +581,9 @@ elif [[ "$d" == "set" ]]; then
             src_oha=1
             delete_oha
             echo
+            ;;
+        "CALDAV")
+            caldav_init "DELETE"
             ;;
         *)
             delete_line "${PATTERN}"
@@ -564,7 +601,7 @@ elif [[ "$f" == "set" ]]; then
     unset f
     exit 0
 elif [[ "$u" == "set" ]]; then
-    case "${PATTERN^^}" in
+    case "$(to_upper "$PATTERN")" in
         "GCA")
             [[ ${src_gca} -eq 0 ]] && source ${SCRIPTPATH}/${API}/gca.sh
             src_gca=1
@@ -575,6 +612,9 @@ elif [[ "$u" == "set" ]]; then
             src_oha=1
             oha "UPDATE"
             update_api_date_log
+            ;;
+        "CALDAV")
+            caldav_init "UPDATE"
             ;;
         *)
             update_line "$PATTERN" "$NEW_LINE"
@@ -595,13 +635,11 @@ elif [[ "$w" == "set" ]]; then
     unset w
     exit 0
 elif [[ "$o" == "set" ]]; then
-    # Check if the EDITOR variable is set
     if [[ -z "$EDITOR" ]]; then
         echo "The EDITOR environment variable is not set. Please set it to your preferred text editor."
         echo
         exit 1
     fi
-    # Open the file in the default editor
     $EDITOR ${INPUT_FILE}
     unset o
     exit 0
