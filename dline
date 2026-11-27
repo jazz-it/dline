@@ -168,7 +168,10 @@ if [[ ! -s $DEFAULT_SETTINGS ]]; then
     cp ${CONFIG_FILE} ${DEFAULT_SETTINGS}
 fi
 
-LOCALE_FMT=$(locale -k LC_TIME | grep ^d_fmt | cut -d= -f2 | tr -d '"' | sed -e 's/y/Y/')
+# Only compute from the system locale if not already set (e.g. by .dlinerc)
+if [[ -z $LOCALE_FMT ]]; then
+    LOCALE_FMT=$(locale -k LC_TIME | grep ^d_fmt | cut -d= -f2 | tr -d '"' | sed -e 's/y/Y/')
+fi
 
 # Compute today's date and current time in canonical formats
 IFS=' ' read -r -a date_parts <<< "$(date "+%Y-%m-%d %H:%M")"
