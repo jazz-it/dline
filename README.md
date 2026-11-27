@@ -15,7 +15,7 @@ Designed for developers, dLine makes managing your schedule smooth and efficient
 Run `dline` without arguments to see the current month’s events at a glance. Past dates are shaded, future events are highlighted, and color-coded categories make it easy to navigate. You can even filter out categories for a cleaner view.
 
 - Static View:
-Use `dline -m yyyy/mm` to display a simple monthly calendar for any given month. Great for when you just need a clear snapshot without additional details.
+Use `dline -m yyyy-mm` to display a simple monthly calendar for any given month. Great for when you just need a clear snapshot without additional details.
 
 - Event Calculator View:
 Need to count workdays between two dates? `dline -w start_date end_date` does it for you, categorizing weekdays and weekends automatically.
@@ -50,11 +50,11 @@ Admin
 ```
 Usage:
  dline -a                                                     Add event (interactive mode)
- dline -a 2024/04/17 3 "11:30 Lunch with Lucy"                Add event directly
+ dline -a 2024-04-17 3 "11:30 Lunch with Lucy"                Add event directly
  dline                                                        Show current month calendar
 
 Options:
- -a, --add [yyyy/mm/dd] [x] [desc]                            Add event. No args invokes interactive mode
+ -a, --add [yyyy-mm-dd] [x] [desc]                            Add event. No args invokes interactive mode
  -b, --base                                                   Manage your data, as snapshots of your changes
                                                               (file management)
  -c, --clean                                                  Remove old entries
@@ -65,13 +65,13 @@ Options:
  -i, --import [TSV|GCA|OHA|CALDAV]                            Import events from external sources
  -k, --kill                                                   Terminate pending reminders
  -l, --legend                                                 Toggle legend display
- -m, --month [yyyy/mm]                                        Show monthly calendar
+ -m, --month [yyyy-mm]                                        Show monthly calendar
  -o, --open                                                   Open data file in terminal editor
  -p, --print-details                                          Toggle calendar details
  -r, --resolve                                                Interactive dialogue to resolve deadlines
  -s, --school [0|1]                                           Set school holidays as work days (0) or holidays (1)
- -t, --test [yyyy/mm/dd]                                      Set "today" for testing
- -u, --update [GCA|OHA|CALDAV] | [pattern] [yyyy/mm/dd] [x] [desc]
+ -t, --test [yyyy-mm-dd]                                      Set "today" for testing
+ -u, --update [GCA|OHA|CALDAV] | [pattern] [yyyy-mm-dd] [x] [desc]
                                                               Update from APIs or local matching entries
  -v, --version                                                Show version
  -w, --workdays [start_date] [end_date]                       Calculate workdays from optional start_date
@@ -182,9 +182,9 @@ When using `dline -b`, select "View" and choose a dataset. If `fzf` is installed
 ## Usage/Examples
 
 ```bash
-dline -a 2024/07/04 3 Buy milk
+dline -a 2024-07-04 3 Buy milk
 ```
-- Adding a new event (`yyyy/mm/dd x desc`), where `x` is the category code, `desc` is an arbitrary description with a special case where the description may start with `hh:mm` time format (which will eventually trigger a scheduled reminder as a popup) and may end with any hashtag (e.g. `#projectX`) for easier event handling related to a single topic.
+- Adding a new event (`yyyy-mm-dd x desc`), where `x` is the category code, `desc` is an arbitrary description with a special case where the description may start with `hh:mm` time format (which will eventually trigger a scheduled reminder as a popup) and may end with any hashtag (e.g. `#projectX`) for easier event handling related to a single topic.
 
 
 ```bash
@@ -218,13 +218,13 @@ dline -s 0
 
 
 ```bash
-dline -m 2024/10
+dline -m 2024-10
 ```
 - Displaying a static monthly calendar, without triggering any automatic background process.
 
 
 ```bash
-dline -w 2024/01/01 2024/12/31
+dline -w 2024-01-01 2024-12-31
 ```
 - Once you’ve added all your calendars to dLine, you can utilize the command above to assess a specific timespan. It helps you determine the number of distinct event categories within your specified time range. This feature proves especially useful for freelancers who charge based on workdays—allowing them to calculate holidays, sick days, weekends, and workdays before providing quotes to their clients.
 
