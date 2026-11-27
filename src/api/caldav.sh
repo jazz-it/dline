@@ -228,6 +228,10 @@ XML
 
 caldav_parse_events() {
     local file="$1" category="$2" tag="$3" start="$4" end="$5"
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "CalDAV (${name}): python3 is required to parse calendar data." >&2
+        return 1
+    fi
     python3 - "$file" <<'PY'
 import sys
 import html
@@ -406,7 +410,8 @@ caldav_sync_calendar() {
             local leading trailing
             leading=$(echo "$line" | awk '{print substr($0, 1, 11)}')
             trailing=$(echo "$line" | awk '{print substr($0, 13)}')
-            if ! grep "^${leading}[[:alnum:]]${trailing}$" "$INPUT_FILE" >/dev/null; then
+            escaped_trailing=$(escape_regex "$trailing")
+            if ! grep "^${leading}[[:alnum:]]${escaped_trailing}$" "$INPUT_FILE" >/dev/null; then
                 echo "$line" >> "$INPUT_FILE"
             fi
         done < "$events_file"

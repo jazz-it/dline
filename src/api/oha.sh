@@ -206,7 +206,8 @@ export_public_holiday() {
         if [ "$start_date" != "$end_date" ]; then
             current_date="$start_date"
             while [ "$current_date" != "$end_date" ]; do
-                if ! grep -q "^${current_date} 5 $name #oh$" "$INPUT_FILE"; then
+                escaped_name=$(escape_regex "$name")
+                if ! grep -q "^${current_date} 5 ${escaped_name} #oh$" "$INPUT_FILE"; then
                     echo "${current_date} 5 $name #oh" >> "$INPUT_FILE"
                 fi
                 current_date=$(date -d "$current_date + 1 day" +%Y-%m-%d 2>/dev/null) || break
@@ -386,6 +387,9 @@ oha() {
     fi
     if [[ $user_input == "yes" ]]; then
         export_school_holiday
+    fi
+    if ! update_api_date_log; then
+        echo "OpenHolidaysAPI: import completed, but the import date could not be recorded." >&2
     fi
     echo "OpenHolidaysAPI: Operation completed."
     echo

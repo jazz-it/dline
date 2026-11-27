@@ -250,17 +250,10 @@ OPT=""
 version="0.1.8-beta1"
 
 # getopts string
-opts="-o a:b:c:d:e:f:i:l:k:m:o:p:r:s:t:u:v:h:w:x -l add:,base,cleanup,delete:,export,filter:,import:,legend,kill,month:,open,print-details,resolve,school:,test:,update:,version,help,workdays:,xdg-open"
+opts="-o a:bcd:ef:hi:klm:oprs:t:u:vw:x -l add:,base,cleanup,delete:,export,filter:,import:,legend,kill,month:,open,print-details,resolve,school:,test:,update:,version,help,workdays:,xdg-open"
 
 # Gets the command name without path
 cmd() { echo $(basename $0); }
-
-# Prints an error message
-error() {
-    echo "`cmd`: Extra arguments -- $*"
-    echo "Try `cmd` -h' for more information."
-    exit 1
-}
 
 # Help command output
 usage() {
@@ -301,10 +294,13 @@ Options:
     view_categories | sed 's/^/ /'
 }
 
-
 # Error message
 error() {
-    echo "`cmd`: invalid option -- '$1'"
+    if [[ "$1" == -* ]]; then
+        echo "`cmd`: invalid option -- '$1'"
+    else
+        echo "`cmd`: $*"
+    fi
     echo "Try '`cmd` -h' for more information."
     exit 1
 }
@@ -328,7 +324,7 @@ for pass in 1 2; do
             break
             ;;
         -*) case $1 in
-            -b | --clean) b="set" ;;
+            -b | --base) b="set" ;;
             -c | --clean) c="set" ;;
             -d | --delete)
               d="set"
@@ -376,7 +372,7 @@ for pass in 1 2; do
               shift
               DATE_PART="${1//\//-}"
               shift
-              TIME_PART=${2}
+              TIME_PART=${1}
               if [[ ! ${DATE_PART} =~ ${date_regex} ]] || [[ -n $TIME_PART && ! $TIME_PART =~ ^[0-9]{2}:[0-9]{2}$ ]]; then
                   error "${DATE_PART} ${TIME_PART}"
               fi
@@ -540,7 +536,6 @@ elif [[ "$i" == "set" ]]; then
             src_oha=1
             source ${SCRIPTPATH}/${API}/oha.sh
             oha "IMPORT"
-            update_api_date_log
             ;;
         "CALDAV")
             caldav_init "IMPORT"
@@ -611,7 +606,6 @@ elif [[ "$u" == "set" ]]; then
             [[ ${src_oha} -eq 0 ]] && source ${SCRIPTPATH}/${API}/oha.sh
             src_oha=1
             oha "UPDATE"
-            update_api_date_log
             ;;
         "CALDAV")
             caldav_init "UPDATE"

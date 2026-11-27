@@ -68,7 +68,6 @@ dcal() {
         if [[ -z ${oha_last_imported} ]] || [[ ${oha_last_imported} == "" ]] || [[ ${oha_last_imported:0:4} < $year ]] || [[ ${current_date_dd} > "${year}-08-31" && ${oha_last_imported} < "${year}-08-31" ]]; then
             source ${SCRIPTPATH}/${API}/oha.sh
             oha
-            update_api_date_log
             if [[ $(to_upper "$oha_country_iso") != "X" ]]; then
                 sort_input
             fi
