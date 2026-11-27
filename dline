@@ -333,7 +333,7 @@ for pass in 1 2; do
               case "$(to_upper "$PATTERN")" in
                   "GCA"|"OHA"|"CALDAV")
                       if [ -n "$2" ]; then
-                          error "$@"
+                          error "unexpected argument after '$PATTERN': $2"
                       fi
                       ;;
                   *)
@@ -437,7 +437,7 @@ for pass in 1 2; do
               case "$(to_upper "$PATTERN")" in
                   "GCA"|"OHA"|"CALDAV")
                       if [ -n "$2" ]; then
-                          error "$@"
+                          error "unexpected argument after '$PATTERN': $2"
                       fi
                       ;;
                   *)
