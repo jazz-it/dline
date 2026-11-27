@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# src/lib/shell_compat.sh
 
 # shellcheck shell=bash
 

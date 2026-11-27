@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
+# src/utils/_model.sh
 
 if ! type to_upper >/dev/null 2>&1; then
     SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]:-$0}")" >/dev/null 2>&1 && pwd -P)"
     source "${SCRIPT_DIR}/../lib/shell_compat.sh"
 fi
 
-# Add a new event
+# Add a new event.
 # NOTE: The value is validated then stored in `./.deadline`
 set_dcal() {
     local selection
     current_date="${TODAY}"
-    next_date=$(date -d "+1 day" "+%Y/%m/%d")
+    next_date=$(date -d "+1 day" "+%Y-%m-%d")
     current_datetime=$(date +%s)
 
     if [[ ! $deadline =~ ${date_regex} ]]; then
-        deadline=$(date -d "+${DEFAULT_DAYS_AHEAD}days" +%Y/%m/%d 2>/dev/null)
+        deadline=$(date -d "+${DEFAULT_DAYS_AHEAD}days" +%Y-%m-%d 2>/dev/null)
     fi
 
     confirmed_date=${1}
@@ -24,19 +25,22 @@ set_dcal() {
     confirmed_desc=${@}
 
     if [[ -n "$confirmed_code" && ${#confirmed_code} == 1 ]]; then
+        if [[ -z ${defaults["categories[$confirmed_code][name]"]} ]]; then
+            error "Invalid category: ${confirmed_code}"
+            exit 1
+        fi
         code=${confirmed_code}
     elif [[ -n "$confirmed_code" && ${#confirmed_code} > 1 ]]; then
-            error "[yyyy/mm/dd] [x] [desc]"
+            error "[yyyy-mm-dd] [x] [desc]"
             exit 1
     else
         # INPUT: category
         echo "Please select a category:"
         view_categories
-        read -p "Enter a code of the category above [1]: " selection
+        read -r -p "Enter a code of the category above [1]: " selection
         if [[ -z "$selection" ]]; then
             code="1"
         elif [[ $selection =~ ^[1-9a-z]$ ]]; then
-            # Check if the entered code exists in the categories
             if [[ -n ${defaults["categories[$selection][name]"]} ]]; then
                 code="$selection"
             else
@@ -85,11 +89,13 @@ set_dcal() {
         fi
     fi
 
+    # Normalize legacy slash input to the canonical dash format
+    start_date="${start_date//\//-}"
+    end_date="${end_date//\//-}"
+
     if [[ $start_date =~ ${date_regex} && $end_date =~ ${date_regex} ]]; then
-        # Use the date command once to get the date in seconds and in the locale format
         date_output=$(date -d "$start_date" "+%s ${LOCALE_FMT}" 2>/dev/null)
 
-        # Use parameter expansion to extract the date in seconds and in the locale format
         start_date_sec=${date_output%% *}
         DEADLINE_FMT=${date_output#* }
         if [[ -z "$start_date_sec" ]]; then
@@ -108,7 +114,7 @@ set_dcal() {
             exit 1
         fi
     else
-        echo -ne "Invalid date format. Please ensure both dates are in the format: yyyy/mm/dd\n"
+        echo -ne "Invalid date format. Please ensure both dates are in the format: yyyy-mm-dd\n"
         exit 1
     fi
 
@@ -133,12 +139,10 @@ set_dcal() {
         exit 1
     fi
 
-    # Store events in a temporary array
     temp_events=()
 
     for ((date_sec=$start_date_sec; date_sec<=$end_date_sec; date_sec+=86400)); do
-        date=$(date -d "@$date_sec" +%Y/%m/%d)
-        # Check if event exists in the input file
+        date=$(date -d "@$date_sec" +%Y-%m-%d)
         while grep -q "$date $code ${DESC}" "$INPUT_FILE" || grep -q "$date . ${DESC}" "$INPUT_FILE"; do
             if grep -q "$date $code ${DESC}" "$INPUT_FILE"; then
                 category_name=${defaults["categories[$code][name]"]}
@@ -146,7 +150,7 @@ set_dcal() {
                 echo -e "$category_name: [${yellow}$date${reset}] ${yellow}${DESC}${reset}"
                 echo
                 echo -en "This event already exists.\nWould you like to enter a different description? [Y/n] "
-                read input_yn
+                read -r input_yn
                 case $input_yn in
                 [yY][eE][sS]|[yY]|"")
                     if [ -n "$BASH_VERSION" ]; then
@@ -164,39 +168,32 @@ set_dcal() {
                     fi
                     ;;
                 *)
-                    # interrupt the loop and cancel the operation of insertion
                     echo "Operation cancelled"
                     exit 1
                     ;;
                 esac
             else
                 echo -en "The same event under a different category already exists.\nWould you like to update its category instead? [Y/n] "
-                read input_yn
+                read -r input_yn
                 case $input_yn in
                 [yY][eE][sS]|[yY]|"")
-                    # update the status of the event from resolved to pending
-                    # start_date_sec=$(date -d "$start_date" +%s)
-                    # end_date_sec=$(date -d "$end_date" +%s)
-                    # Create an associative array to store the dates in the new range
                     declare -A new_dates
                     for ((date_sec=$start_date_sec; date_sec<=$end_date_sec; date_sec+=86400)); do
-                        new_date=$(date -d "@$date_sec" +%Y/%m/%d)
+                        new_date=$(date -d "@$date_sec" +%Y-%m-%d)
                         new_dates["$new_date"]=1
                     done
 
-                    # Read the file line by line
                     while IFS= read -r line; do
                         read -r -a array <<< "$line"
                         old_date="${array[0]}"
-                        old_description="${array[2]}"
+                        old_description="${array[*]:2}"
 
-                        # Convert old_date to seconds for comparison
-                        IFS="/" read -r -a date_parts <<< "$old_date"
-                        old_date_sec=$(( (date_parts[0] - 1970) * 31536000 + (date_parts[1] - 1) * 2592000 + (date_parts[2] - 1) * 86400 ))
+                        # Convert old_date to epoch seconds for a correct comparison
+                        if ! old_date_sec=$(date -d "$old_date" +%s 2>/dev/null); then
+                            old_date_sec=0
+                        fi
 
-                        # If a line's date is within the new date range and its description matches $DESC
                         if (( old_date_sec >= start_date_sec && old_date_sec <= end_date_sec )) && [[ "$old_description" == "${DESC}" ]]; then
-                            # Change the category code to $code and unset the date in new_dates
                             echo "$old_date $code ${DESC}"
                             unset new_dates["$old_date"]
                         else
@@ -204,7 +201,6 @@ set_dcal() {
                         fi
                     done < "$INPUT_FILE" >| tempfile
 
-                    # Add the remaining dates in new_dates to the file
                     for new_date in "${!new_dates[@]}"; do
                         echo "$new_date $code ${DESC}" >> tempfile
                     done
@@ -214,7 +210,6 @@ set_dcal() {
                     return
                     ;;
                 *)
-                    # cancel the operation
                     echo "Operation cancelled"
                     return
                     ;;
@@ -229,26 +224,18 @@ set_dcal() {
             temp_events+=("$date $code ${DESC}")
         fi
     done
-    # Write all new events to the file
     cleanup_inactive_pids
     printf "%s\n" "${temp_events[@]}" >> "$INPUT_FILE"
     echo $(expr '(' $start_date_sec - $(date +%s) + 86399 ')' / 86400) " days until deadline ($DEADLINE_FMT)"
 }
 
 
-# Sort the INPUT file by dates
-# use the grep command to output all deadline dates with corresponding descriptions for the given month
-# NOTE: argument 1 format: YYYY/MM
+# Filter INPUT_FILE events for the currently displayed month
 events_in_month() {
-    # Output all deadline dates with corresponding descriptions for the given month
     if [[ ${HIDE_PAST_EVENTS} -ne 0 && ${HIDE_FUTURE_EVENTS} -eq 0 && $display_month -ne 1 ]]; then
-        # Hide all past events
         awk -v year="$year" -v month="$month_zero" -v today="$day_zero" '
-            BEGIN {
-                FS="/"
-            }
+            BEGIN { FS="-" }
             {
-                # Extract the day part from the $3
                 day=substr($3, 1, 2)
                 if ($1 == year && $2 == month && day >= today) {
                     print
@@ -258,13 +245,9 @@ events_in_month() {
             }
 ' <<< "${sorted_lines}"
     elif [[ ${HIDE_PAST_EVENTS} -ne 0 && ${HIDE_FUTURE_EVENTS} -ne 0 && $display_month -ne 1 ]]; then
-        # Show only today's agenda
         awk -v year="$year" -v month="$month_zero" -v today="$day_zero" '
-            BEGIN {
-                FS="/"
-            }
+            BEGIN { FS="-" }
             {
-                # Extract the day part from the $3
                 day=substr($3, 1, 2)
                 if ($1 == year && $2 == month && day == today) {
                     print
@@ -274,13 +257,9 @@ events_in_month() {
             }
 ' <<< "${sorted_lines}"
     elif [[ ${HIDE_PAST_EVENTS} -eq 0 && ${HIDE_FUTURE_EVENTS} -ne 0 && $display_month -ne 1 ]]; then
-        # Hide all upcoming events
         awk -v year="$year" -v month="$month_zero" -v today="$day_zero" '
-            BEGIN {
-                FS="/"
-            }
+            BEGIN { FS="-" }
             {
-                # Extract the day part from the $3
                 day=substr($3, 1, 2)
                 if ($1 == year && $2 == month && day <= today) {
                     print
@@ -290,20 +269,17 @@ events_in_month() {
             }
 ' <<< "${sorted_lines}"
     else
-        # Don't hide past events
-        grep "^$year/$month_zero" <<<${sorted_lines}
+        grep "^$year-$month_zero" <<<${sorted_lines}
     fi
 }
 
 
 update_line() {
-    # Check if the correct number of arguments is provided
     if [ $# -ne 2 ]; then
         echo "Usage: `cmd` <pattern> <new_line>"
         exit 1
     fi
 
-    # Assign the arguments to variables
     if [[ "$1" == *[\^\$]* ]]; then
         pattern="$1"
     else
@@ -311,10 +287,8 @@ update_line() {
     fi
     new_line=$2
 
-    # Find the line matching the pattern
     line=$(grep -v -e '^$' "$INPUT_FILE" | grep "$pattern")
 
-    # Check if more than one line is found
     if [[ ! -z "$line" && $(echo "$line" | wc -l) -gt 1 ]]; then
         echo "Warning: More than one line matches the pattern ${pattern}"
         echo "$line"
@@ -324,32 +298,28 @@ update_line() {
         exit 1
     fi
 
-    # Split the new line into three parts
     date_part=$(echo "$new_line" | cut -d " " -f 1)
     code_part=$(echo "$new_line" | cut -d " " -f 2)
     description_part=$(echo "$new_line" | cut -d " " -f 3-)
 
-    # Check if the date is in the correct format
-    # if ! [[ $date_part =~ ${date_regex} ]]; then
-    if ! new_date=$(date -d "$date_part" +%Y/%m/%d 2>/dev/null); then
+    # Normalize legacy slash input to the canonical dash format
+    date_part="${date_part//\//-}"
+
+    if ! new_date=$(date -d "$date_part" +%Y-%m-%d 2>/dev/null); then
         echo "Error: The date is not in the correct format"
         exit 1
     fi
 
-    # Check if the code is a single-digit number
     if (( code_part > 9 )); then
         echo "Error: The code is not a single-digit number"
         exit 1
     fi
 
-    # Check if the description is not empty
     if [ -z "$description_part" ]; then
         echo "Error: The description is empty"
         exit 1
     fi
 
-    # Replace the line with the new line
-    # sed -i "s#$pattern#$new_date $code_part $description_part#" ${INPUT_FILE} && sort -k1.1,1.10 ${INPUT_FILE} -o ${INPUT_FILE}
     set +o noclobber
     awk -v pattern="$pattern" -v new="$new_date $code_part $description_part" 'BEGIN{FS=OFS=" "} $0 ~ pattern {$0=new} 1' ${INPUT_FILE} >| tmpfile
     if [[ -s tmpfile ]]; then
@@ -364,83 +334,64 @@ update_line() {
 }
 
 
-# Get all entries prior to start_timestamp - seconds_in_months
+# Return all entries older than start_timestamp - seconds_in_months
 expired_lines() {
-    # Calculate the cutoff date
-    cutoff_date=$(date -d"@$((start_timestamp - seconds_in_months))" +'%Y/%m/%d')
+    cutoff_date=$(date -d"@$((start_timestamp - seconds_in_months))" +'%Y-%m-%d')
     lines=""
 
     while IFS= read -r line; do
-        # Extract the date from the line
         line_date=${line:0:10}
 
-        # If the line date is earlier than the cutoff date, add the line to lines
         if [[ "$line_date" < "$cutoff_date" ]]; then
             lines+=$'\n'$line
         fi
     done < ${INPUT_FILE}
 
-    # Remove leading newlines
     lines="${lines#"${lines%%[!$'\n']*}"}"
-    # Remove trailing newlines
     lines="${lines%"${lines##*[!$'\n']}"}"
 }
 
 
 delete_line() {
-    # Check if the correct number of arguments is provided
     if [ $# -ne 1 ]; then
         echo "Usage: `cmd` <pattern>"
         exit 1
     fi
 
-    # Assign the argument to a variable
     pattern=$1
 
-    # Find the lines matching the pattern
     if [[ $pattern == "$ENFORCE" ]]; then
         expired_lines
     else
         lines=$(grep -ve '^[[:space:]]*$' "${INPUT_FILE}" | grep "$pattern")
-        # lines=$(grep "$pattern" ${INPUT_FILE})
     fi
 
-    # Check if no lines are found
     if [ -z "$lines" ]; then
         echo "No lines found for deletion"
         exit 1
     fi
 
-    # Print the lines matching the pattern
     echo "$lines"
     echo
 
     local lines_to_delete=$(echo "$lines" | wc -l)
-    # Check if more than one line is found
     if [[ $lines_to_delete -gt 1 ]]; then
         echo -e "There are ${alert}$lines_to_delete${reset} entries found for deletion."
     fi
 
-    # Ask the user if they want to delete the lines
-    read -p "Are you sure you want to delete the above line(s)? (y/n) " answer
+    read -r -p "Are you sure you want to delete the above line(s)? (y/n) " answer
 
-    # Delete the lines if the user answers yes
     if [ "$answer" = "y" ]; then
         set +o noclobber
         if [[ $pattern == "$ENFORCE" ]]; then
-            # Create a temporary file
             tmpfile=$(mktemp)
-            # Iterate over each line in the input file
             while IFS= read -r line; do
-                # If the line is not in the lines to be deleted, write it to the temporary file
                 if ! echo "$lines" | grep -Fxq "$line"; then
                     echo "$line" >> "$tmpfile"
                 fi
             done < ${INPUT_FILE}
-            # Replace the input file with the temporary file
             mv "$tmpfile" ${INPUT_FILE}
         else
-            # Delete the line(s) that match a given pattern
             awk -v pattern="$pattern" 'BEGIN{FS=OFS=" "} $0 !~ pattern' ${INPUT_FILE} >| tmpfile
             if [[ -s tmpfile ]]; then
                 mv tmpfile ${INPUT_FILE}
@@ -462,17 +413,15 @@ delete_line() {
 
 
 scheduled_cleanup() {
-    # Update the last execution date for this use case
     jq --argjson date "$start_timestamp" '.scheduled_cleanup = $date' $SETTINGS > tmp.$$.json && mv tmp.$$.json $SETTINGS
 
     while true; do
         echo
         echo -e "${alert}This will delete all events that are older than ${DEFAULT_CLEANUP_FREQUENCY} months.${reset}"
         echo -en "Would you like to perform automatic cleanup? [Y/n] "
-        read input_yn
+        read -r input_yn
         case $input_yn in
             [yY][eE][sS]|[yY]|"")
-                # Call your function
                 echo
                 delete_line "$ENFORCE"
                 break
@@ -487,32 +436,25 @@ scheduled_cleanup() {
 
 
 export_to_tsv() {
-    # Check if the required input files exist
     if [[ ! -f $INPUT_FILE ]] || [[ ! -f $SETTINGS ]]; then
         echo "Error: Missing input file(s)."
         echo
         return 1
     fi
 
-    # Process the input file line by line
     while IFS=' ' read -r date key desc; do
-        # Add the category name as the fourth column
         echo -e "$date\t$key\t$desc\t"${defaults["categories[$key][name]"]}
     done < $INPUT_FILE >| $TSV_FILE
 
-    # Get the current date
-    todays_date=$(date +"%Y/%m/%d")
+    todays_date=$(date +"%Y-%m-%d")
 
-    # Add the export date as an extended attribute to the TSV file
     setfattr -n user.export_date -v "Export date: $todays_date" ${TSV_FILE}
 
-    # Open the TSV file
     xdg-open ${TSV_FILE} > /dev/null 2>&1
 }
 
 
 import_from_tsv() {
-  # Check if the required input files exist
   if [[ ! -f $TSV_FILE ]]; then
     echo "Error: The TSV file does not exist. Proceeding with export as a required step prior to this action..."
     echo
@@ -520,7 +462,6 @@ import_from_tsv() {
     return 1
   fi
 
-  # Print the last export data on screen
   getfattr -n user.export_date ${TSV_FILE} 2>/dev/null | cut -d '"' -f 2
 
   echo "Select an option:"
@@ -528,10 +469,11 @@ import_from_tsv() {
   echo -e " [${yellow}2${reset}] Append new values"
   echo -e " [${yellow}3${reset}] Cancel"
   echo
-  read -p "Enter your choice [1]: " choice
+  read -r -p "Enter your choice [1]: " choice
 
   # Validate the data in the TSV file
   while IFS=$'\t' read -r date key desc category_name; do
+    date="${date//\//-}"
     if [[ ! $date =~ ${date_regex} ]] || [[ ${#key} -ne 1 ]] || [[ -z $desc ]]; then
       echo "Error: Invalid data in the TSV file:"
       echo -e "${date}\t${key}\t${desc}"
@@ -541,13 +483,11 @@ import_from_tsv() {
 
   case ${choice:-1} in
     1)
-      # Ask the user if they want to overwrite the existing content
-      read -p "Are you sure you want to overwrite your existing events? (Y/n): " answer
+      read -r -p "Are you sure you want to overwrite your existing events? (Y/n): " answer
       case ${answer:-y} in
         [yY][eE][sS]|[yY]|"")
-          # Overwrite the existing content
           while IFS=$'\t' read -r date key desc category_name; do
-            # Trim leading and trailing spaces in the description
+            date="${date//\//-}"
             desc=$(echo "$desc" | sed 's/^ *//;s/ *$//')
             echo -e "${date} ${key} ${desc}"
           done < ${TSV_FILE} >| ${INPUT_FILE}
@@ -559,9 +499,8 @@ import_from_tsv() {
       esac
       ;;
     2)
-      # Append values to the end of the input file
       while IFS=$'\t' read -r date key desc category_name; do
-        # Trim leading and trailing spaces in the description
+        date="${date//\//-}"
         desc=$(echo "$desc" | sed 's/^ *//;s/ *$//')
         echo -e "${date} ${key} ${desc}"
       done < ${TSV_FILE} >> ${INPUT_FILE}
@@ -577,18 +516,13 @@ import_from_tsv() {
 
 
 sanitize() {
-    # Replace spaces with underscores
     local CLEAN=${1// /_}
-    # Clean out anything that's not alphanumeric or an underscore
     CLEAN=${CLEAN//[^a-zA-Z0-9_]/}
-    # Remove trailing underscores
     CLEAN=$(echo "$CLEAN" | sed 's/_*$//')
-    # Lowercase with TR
     echo -n $CLEAN | tr A-Z a-z
 }
 
 
-# Print available files
 file_options() {
     maxsize=1
     i=1
@@ -620,7 +554,6 @@ file_options() {
 
 
 new_file() {
-    # Delete a file
     sanitized=""
     if [[ ${new} -ne 1 ]]; then
         echo "Available files:"
@@ -634,7 +567,7 @@ new_file() {
     echo -e "  Sample filename: ${yellow}prefix${reset}_${default_filename}"
     echo
     while [[ ! $FILE =~ ^[A-Za-z0-9_]+$ ]] || [[ " ${tags[@]} " =~ " ${sanitized} " ]]; do
-        read -p "Enter a prefix for the new file [a-z0-9_]: " FILE
+        read -r -p "Enter a prefix for the new file [a-z0-9_]: " FILE
         sanitized="$(sanitize "${FILE}")"
     done
     sanitized+="_"
@@ -647,7 +580,6 @@ new_file() {
 
 
 view_file() {
-    # Delete a file
     echo "Available files:"
     file_options
     prefix=""
@@ -660,22 +592,19 @@ view_file() {
     fi
     opt=$(( ${#tags[@]} ))
     while [[ ! $FILE =~ ^[1-${opt}]$ ]]; do
-        read -p "Choose a file to view [1-${opt}]: " FILE
+        read -r -p "Choose a file to view [1-${opt}]: " FILE
     done
     (( FILE-- ))
     if [[ $(to_upper "${tags[$FILE]}") != "DEFAULT" ]]; then
         prefix="${tags[$FILE]}_"
     fi
 
-    # Define options
     options=("View with bat/cat" "View with fzf" "View with less/more" "Copy path to clipboard" "Back")
 
     custom_select
 
-    # Process user's choice
     case $REPLY in
         1)
-            # Check if bat is installed
             if command -v bat >/dev/null 2>&1; then
                 echo "Opening file '${prefix}${default_filename}' with bat..."
                 bat "${SCRIPTPATH}/${DATA}/${prefix}${default_filename}"
@@ -685,7 +614,6 @@ view_file() {
             fi
             ;;
         2)
-            # Check if fzf is installed
             if command -v fzf >/dev/null 2>&1; then
                 echo "Opening file '${prefix}${default_filename}' with fzf..."
                 cat "${SCRIPTPATH}/${DATA}/${prefix}${default_filename}" | fzf
@@ -694,7 +622,6 @@ view_file() {
             fi
             ;;
         3)
-            # Check if less is installed
             if command -v less >/dev/null 2>&1; then
                 echo "Opening file '${prefix}${default_filename}' with less..."
                 less "${SCRIPTPATH}/${DATA}/${prefix}${default_filename}"
@@ -718,7 +645,6 @@ view_file() {
 
 
 select_file() {
-    # Select a file
     unset REPLY
     echo "Available files:"
     file_options
@@ -735,7 +661,7 @@ select_file() {
     opt=$(( ${#tags[@]} ))
     if [[ ${opt} -gt 1 ]]; then
         while [[ ! $REPLY =~ ^[1-${opt}]$ ]]; do
-            read -p "Choose a file to be selected [1-${opt}]: " REPLY
+            read -r -p "Choose a file to be selected [1-${opt}]: " REPLY
         done
         (( REPLY-- ))
         if [[ $(to_upper "${tags[$REPLY]}") != "DEFAULT" ]]; then
@@ -763,7 +689,6 @@ select_file() {
 
 
 edit_file() {
-    # Delete a file
     echo "Available files:"
     file_options
     prefix=""
@@ -778,23 +703,20 @@ edit_file() {
     fi
     opt=$(( ${#tags[@]} ))
     while [[ ! $FILE =~ ^[1-${opt}]$ ]]; do
-        read -p "Choose a file to be edited [1-${opt}]: " FILE
+        read -r -p "Choose a file to be edited [1-${opt}]: " FILE
     done
     (( FILE-- ))
     if [[ $(to_upper "${tags[$FILE]}") != "DEFAULT" ]]; then
         prefix="${tags[$FILE]}_"
     fi
 
-    # Define options
     options=("Open in terminal" "Open in GUI" "Back")
 
     custom_select
 
     echo "Opening file '${prefix}${default_filename}'..."
-    # Process user's choice
     case $REPLY in
         1)
-            # Check if the EDITOR variable is set
             if [[ -z "$EDITOR" ]]; then
                 echo "The EDITOR environment variable is not set. Please set it to your preferred text editor."
                 echo
@@ -813,7 +735,6 @@ edit_file() {
 
 
 rename_file() {
-    # Delete a file
     sanitized=""
     echo "Available files:"
     file_options
@@ -827,7 +748,7 @@ rename_file() {
     fi
     opt=$(( ${#tags[@]} ))
     while [[ ! $REPLY =~ ^[1-${opt}]$ ]]; do
-        read -p "Choose a file to be renamed [1-${opt}]: " REPLY
+        read -r -p "Choose a file to be renamed [1-${opt}]: " REPLY
     done
     (( REPLY-- ))
     if [[ $(to_upper "${tags[$REPLY]}") != "DEFAULT" ]]; then
@@ -847,7 +768,7 @@ rename_file() {
         fi
         echo
         while [[ ! $FILE =~ ^[A-Za-z0-9_]+$ ]] || [[ " ${tags[@]} " =~ " ${sanitized} " ]]; do
-            read -p "Enter a new prefix to the old file name [a-z0-9_]: " FILE
+            read -r -p "Enter a new prefix to the old file name [a-z0-9_]: " FILE
             sanitized="$(sanitize "${FILE}")"
         done
         sanitized+="_"
@@ -855,14 +776,12 @@ rename_file() {
             mv "${SCRIPTPATH}/${DATA}/${prefix}${default_filename}" "${SCRIPTPATH}/${DATA}/${sanitized}${default_filename}"
             NEW_SETTINGS="${SCRIPTPATH}/${DATA}/${sanitized}${default_log}"
             NEW_TSV_FILE="${SCRIPTPATH}/${DATA}/${sanitized}${default_tsv}"
-            # Check if the SETTINGS is empty then initialize it
             if [[ -e "${SCRIPTPATH}/${DATA}/${prefix}${default_log}" ]]; then
                 mv "${SCRIPTPATH}/${DATA}/${prefix}${default_log}" "${NEW_SETTINGS}"
             else
                 touch ${NEW_SETTINGS}
             fi
             SETTINGS="${NEW_SETTINGS}"
-            # Check if the TSV_FILE is empty then initialize it
             if [[ -e "${SCRIPTPATH}/${DATA}/${prefix}${default_tsv}" ]]; then
                 mv "${SCRIPTPATH}/${DATA}/${prefix}${default_tsv}" "${NEW_TSV_FILE}"
             fi
@@ -878,7 +797,6 @@ rename_file() {
 
 
 delete_file() {
-    # Delete a file
     no_active_file=0
     echo "Available files:"
     file_options
@@ -892,7 +810,7 @@ delete_file() {
     fi
     opt=$(( ${#tags[@]} ))
     while [[ ! $REPLY =~ ^[1-${opt}]$ ]]; do
-        read -p "Choose a file to be deleted [1-${opt}]: " REPLY
+        read -r -p "Choose a file to be deleted [1-${opt}]: " REPLY
     done
     (( REPLY-- ))
     if [[ $(to_upper "${tags[$REPLY]}") != "DEFAULT" ]]; then
@@ -908,11 +826,9 @@ delete_file() {
     fi
     if [[ $user_input == "yes" ]]; then
         rm "${SCRIPTPATH}/${DATA}/${prefix}${default_filename}"
-        # Delete if the SETTINGS exists
         if [[ -e "${SCRIPTPATH}/${DATA}/${prefix}${default_log}" ]]; then
             rm "${SCRIPTPATH}/${DATA}/${prefix}${default_log}"
         fi
-        # Delete if the TSV_FILE exists
         if [[ -e "${SCRIPTPATH}/${DATA}/${prefix}${default_tsv}" ]]; then
             rm "${SCRIPTPATH}/${DATA}/${prefix}${default_tsv}"
         fi
@@ -937,7 +853,7 @@ custom_select() {
     echo
     opt=${#options[@]}
     while [[ ! $REPLY =~ ^[1-${opt}]$ ]]; do
-        read -p "Enter choice [1-${opt}]: " REPLY
+        read -r -p "Enter choice [1-${opt}]: " REPLY
     done
 }
 
@@ -967,7 +883,6 @@ base() {
         unset REPLY FILE
         tags=()
         get_files
-        # Process each line of the data
         if [[ -z ${data} ]]; then
             new=1
             echo "No files found, let's create one."
@@ -984,13 +899,10 @@ base() {
             echo "${data}" | awk -v green="${green}" -v reset="${reset}" -v bullet="${bullet_personal}" -v var="${selected}" '{if ($4 == var) selected=bullet; else selected=" "; printf "%6s %s %s %s %s\n", $1, $2, $3, selected, green $4 reset}'
         fi
 
-        # Define options
         options=("Create New" "View" "Edit" "Select" "Rename" "Delete" "Import from TSV" "Export to TSV" "Quit")
 
-        # Call the function
         custom_select
 
-        # Process user's choice
         case $REPLY in
             1)
                 echo "▸▸▸ Selected: ${options[0]}"
@@ -1029,6 +941,7 @@ base() {
                 ;;
             8)
                 echo "▸▸▸ Selected: ${options[7]}"
+                echo
                 export_to_tsv
                 ;;
             9)

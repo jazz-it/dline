@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# src/api/caldav.sh
 
 if ! type to_upper >/dev/null 2>&1; then
     SCRIPT_DIR="$(cd -- "$(dirname "${BASH_SOURCE[0]:-$0}")" >/dev/null 2>&1 && pwd -P)"
@@ -47,12 +48,16 @@ caldav_decode_secret() {
 caldav_remove_lines() {
     local slug="$1"
     local tempfile
-    tempfile=$(mktemp)
+    tempfile=$(mktemp) || return 1
+    trap 'rm -f "$tempfile"' EXIT
     awk -v tag="${caldav_tag_prefix}:${slug}" 'BEGIN{FS=OFS=" "} $0 !~ tag"$" {print}' "$INPUT_FILE" >| "$tempfile" && mv "$tempfile" "$INPUT_FILE"
 }
 
 caldav_update_entry() {
     local slug="$1" name="$2" url="$3" username="$4" password="$5" category="$6" start_date="$7" end_date="$8" imported_date="$9" sync_hours="${10}" synced_at="${11}"
+    local tmpfile
+    tmpfile=$(mktemp) || return 1
+    trap 'rm -f "$tmpfile"' EXIT
     jq \
         --arg slug "$slug" \
         --arg name "$name" \
@@ -97,12 +102,15 @@ caldav_update_entry() {
                 synced_at: $synced_at
             }]
           end
-        ' "$SETTINGS" > tmp.$$.json && mv tmp.$$.json "$SETTINGS"
+        ' "$SETTINGS" > "$tmpfile" && mv "$tmpfile" "$SETTINGS"
 }
 
 caldav_delete_entry() {
     local slug="$1"
-    jq --arg slug "$slug" '.caldav = (.caldav // []) | map(select(.slug != $slug))' "$SETTINGS" > tmp.$$.json && mv tmp.$$.json "$SETTINGS"
+    local tmpfile
+    tmpfile=$(mktemp) || return 1
+    trap 'rm -f "$tmpfile"' EXIT
+    jq --arg slug "$slug" '.caldav = (.caldav // []) | map(select(.slug != $slug))' "$SETTINGS" > "$tmpfile" && mv "$tmpfile" "$SETTINGS"
 }
 
 caldav_select_category() {
@@ -110,7 +118,7 @@ caldav_select_category() {
     echo
     local selection
     while true; do
-        read -p "Enter a category code: " selection
+        read -r -p "Enter a category code: " selection
         if [[ -z ${defaults["categories[${selection}][name]"]} ]]; then
             echo "Invalid choice. Please enter a valid option."
             echo
@@ -127,7 +135,7 @@ caldav_prompt_range() {
     local prompt default_value input
     prompt="$1"
     default_value="$2"
-    read -p "${prompt} [${default_value}]: " input
+    read -r -p "${prompt} [${default_value}]: " input
     if [[ -z $input ]]; then
         input=$default_value
     fi
@@ -138,13 +146,45 @@ caldav_prompt_range() {
     echo "$input"
 }
 
+validate_caldav_url() {
+  local url="$1"
+  if [[ ! "$url" =~ ^https:// ]]; then
+    if [[ "$url" =~ ^http:// ]]; then
+      printf 'Warning: The CalDAV URL uses unencrypted HTTP. HTTPS is recommended.\n' >&2
+    else
+      printf 'Error: The CalDAV URL must start with https:// (or http://, with a warning).\n' >&2
+      return 1
+    fi
+  fi
+
+  if [[ "$url" =~ ^(file|gopher|dict|ftp):// ]] || \
+     [[ "$url" =~ ^https?://(localhost|127\.0\.0\.1|169\.254\.169\.254) ]]; then
+    printf 'Error: The URL points to an unauthorized resource.\n' >&2
+    return 1
+  fi
+
+  return 0
+}
+
 caldav_fetch_response() {
     local url="$1" username="$2" password="$3" start="$4" end="$5"
     local outfile
-    outfile=$(mktemp)
     local curl_args=("-fsSL")
+    local netrc_file
+    outfile=$(mktemp) || return 1
+    trap 'rm -f "$outfile"' EXIT
+    if ! validate_caldav_url "$url"; then
+      return 1
+    fi
     if [[ -n $username ]]; then
-        curl_args+=("--user" "${username}:${password}")
+        netrc_file=$(mktemp) || return 1
+        trap 'rm -f "$netrc_file"' EXIT
+        chmod 600 "$netrc_file"
+        printf 'machine %s login %s password %s\n' \
+        "$(printf '%s' "$url" | awk -F/ '{print $3}')" \
+        "$username" "$password" > "$netrc_file"
+
+        curl_args+=("--netrc-file" "$netrc_file")
     fi
 
     if [[ $url == *".ics" || $url == *"?export" ]]; then
@@ -197,8 +237,8 @@ from datetime import datetime, date, timedelta
 path = sys.argv[1]
 category = sys.argv[2]
 tag = sys.argv[3]
-range_start_date = datetime.strptime(sys.argv[4], "%Y/%m/%d").date()
-range_end_date = datetime.strptime(sys.argv[5], "%Y/%m/%d").date()
+range_start_date = datetime.strptime(sys.argv[4], "%Y-%m-%d").date()
+range_end_date = datetime.strptime(sys.argv[5], "%Y-%m-%d").date()
 
 try:
     with open(path, 'r', encoding='utf-8', errors='ignore') as handle:
@@ -317,7 +357,7 @@ for event in events:
 
     current_day = range_start
     while current_day <= range_end:
-        date_str = current_day.strftime('%Y/%m/%d')
+        date_str = current_day.strftime('%Y-%m-%d')
         if time_part and current_day == start_date_only:
             line = f"{date_str} {category_override} {time_part} {summary_output} {tag}"
         else:
@@ -340,7 +380,7 @@ caldav_sync_calendar() {
         start_date="$TODAY"
     fi
     if [[ -z $end_date ]]; then
-        end_date=$(date -d "${TODAY} +365 days" +%Y/%m/%d)
+        end_date=$(date -d "${TODAY} +365 days" +%Y-%m-%d)
     fi
     local response_file
     response_file=$(caldav_fetch_response "$url" "$username" "$password" "$start_date" "$end_date") || {
@@ -375,7 +415,7 @@ caldav_sync_calendar() {
     rm -f "$events_file"
 
     local imported_date synced_at
-    imported_date=${TODAY////-}
+    imported_date=${TODAY}
     synced_at=$(date +%s)
     caldav_update_entry "$slug" "$name" "$url" "$username" "$password_encoded" "$category" "$start_date" "$end_date" "$imported_date" "$sync_hours" "$synced_at"
 
@@ -386,25 +426,29 @@ caldav_bind_calendar() {
     local calendar_url calendar_name username password category days_back days_forward start_date end_date slug
 
     echo "Provide details for the CalDAV calendar to import:"
-    read -p "Calendar URL: " calendar_url
+    read -r -p "Calendar URL: " calendar_url
     calendar_url=$(echo "$calendar_url" | xargs)
     if [[ -z $calendar_url ]]; then
         echo "A calendar URL is required."
         echo
         return 1
     fi
+    if ! validate_caldav_url "$calendar_url"; then
+        echo
+        return 1
+    fi
 
-    read -p "Display name [CalDAV calendar]: " calendar_name
+    read -r -p "Display name [CalDAV calendar]: " calendar_name
     if [[ -z $calendar_name ]]; then
         calendar_name="CalDAV calendar"
     fi
 
     local auth_choice auth_choice_lower
-    read -p "Does this calendar require authentication? [y/N] " auth_choice
+    read -r -p "Does this calendar require authentication? [y/N] " auth_choice
     auth_choice_lower=$(to_lower "$auth_choice")
     if [[ $auth_choice_lower == "y" || $auth_choice_lower == "yes" ]]; then
-        read -p "Username: " username
-        read -s -p "Password or app password: " password
+        read -r -p "Username: " username
+        read -rs -p "Password or app password: " password
         echo
     fi
 
@@ -413,8 +457,8 @@ caldav_bind_calendar() {
     days_back=$(caldav_prompt_range "Days in the past to include" "0")
     days_forward=$(caldav_prompt_range "Days in the future to include" "365")
 
-    start_date=$(date -d "${TODAY} -${days_back} days" +%Y/%m/%d)
-    end_date=$(date -d "${TODAY} +${days_forward} days" +%Y/%m/%d)
+    start_date=$(date -d "${TODAY} -${days_back} days" +%Y-%m-%d)
+    end_date=$(date -d "${TODAY} +${days_forward} days" +%Y-%m-%d)
 
     local refresh_hours
     refresh_hours=$(caldav_prompt_range "Refresh interval in hours" "24")
@@ -477,7 +521,7 @@ caldav_delete_calendars() {
 
     local choice choice_upper
     while true; do
-        read -p "Enter a calendar code: " choice
+        read -r -p "Enter a calendar code: " choice
         choice_upper=$(to_upper "$choice")
         if [[ $choice_upper == "X" ]]; then
             echo "Operation cancelled"
@@ -488,7 +532,9 @@ caldav_delete_calendars() {
                 local slug=${defaults["caldav[$i][slug]"]}
                 caldav_remove_lines "$slug"
             done
-            jq '.caldav = []' "$SETTINGS" > tmp.$$.json && mv tmp.$$.json "$SETTINGS"
+            local tmpfile
+            tmpfile=$(mktemp) || return 1
+            jq '.caldav = []' "$SETTINGS" > "$tmpfile" && mv "$tmpfile" "$SETTINGS"
             parse_json
             assign_globals
             sort_input

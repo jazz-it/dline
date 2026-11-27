@@ -153,8 +153,8 @@ With the right setup, dLine could integrate with your Google Calendar. By aligni
 
 ### Credits:
 
-Holiday data based on [OpenHolidays API](https://www.openholidaysapi.org/)
-
+- **Holiday data** based on [OpenHolidays API](https://www.openholidaysapi.org/)
+- **CalDAV integration** originally contributed by [airingursb](https://github.com/airingursb) in [this fork](https://github.com/airingursb/dline/tree/codex/add-caldav-calendar-binding-support). Integrated into the main repository with security hardening.
 
 ### Minimum Requirements:
 
